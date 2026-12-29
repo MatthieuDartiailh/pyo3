@@ -573,23 +573,29 @@ macro_rules! define_pyclass_binary_operator_slot {
                     use $crate::types::PyAnyMethods;
                     let collector = PyClassImplCollector::<$cls>::new();
 
-                    let lhs_type = unsafe { (*_slf).ob_type };
-                    let cls_type = <$cls as $crate::PyTypeInfo>::type_object_raw(py);
-                    if lhs_type == cls_type {
-                        return unsafe { collector.$lhs(py, _slf, _other) };
-                    }
                     let lhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _slf) };
-                    if lhs_obj.is_instance_of::<$cls>() {
-                        return unsafe { collector.$lhs(py, _slf, _other) };
+                    if lhs_obj.is_exact_instance_of::<$cls>() {
+                        let result = unsafe { collector.$lhs(py, _slf, _other) }?;
+                        if result != $crate::ffi::Py_NotImplemented() {
+                            return ::core::result::Result::Ok(result);
+                        }
+                    } else if lhs_obj.is_instance_of::<$cls>() {
+                        let result = unsafe { collector.$lhs(py, _slf, _other) }?;
+                        if result != $crate::ffi::Py_NotImplemented() {
+                            return ::core::result::Result::Ok(result);
+                        }
                     }
 
-                    let rhs_type = unsafe { (*_other).ob_type };
-                    if rhs_type == cls_type {
-                        return unsafe { collector.$rhs(py, _other, _slf) };
-                    }
                     let rhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _other) };
+                    if rhs_obj.is_exact_instance_of::<$cls>() {
+                        return ::core::result::Result::Ok(unsafe {
+                            collector.$rhs(py, _other, _slf)?
+                        });
+                    }
                     if rhs_obj.is_instance_of::<$cls>() {
-                        return unsafe { collector.$rhs(py, _other, _slf) };
+                        return ::core::result::Result::Ok(unsafe {
+                            collector.$rhs(py, _other, _slf)?
+                        });
                     }
 
                     ::core::result::Result::Ok(py.NotImplemented().into_ptr())
@@ -612,11 +618,10 @@ macro_rules! define_pyclass_binary_operator_slot {
                     use $crate::impl_::pyclass::*;
                     use $crate::types::PyAnyMethods;
                     let collector = PyClassImplCollector::<$cls>::new();
-                    let cls_type = <$cls as $crate::PyTypeInfo>::type_object_raw(py);
-                    if unsafe { (*_slf).ob_type } == cls_type {
+                    let lhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _slf) };
+                    if lhs_obj.is_exact_instance_of::<$cls>() {
                         return unsafe { collector.$lhs(py, _slf, _other) };
                     }
-                    let lhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _slf) };
                     if lhs_obj.is_instance_of::<$cls>() {
                         return unsafe { collector.$lhs(py, _slf, _other) };
                     }
@@ -633,7 +638,13 @@ macro_rules! define_pyclass_binary_operator_slot {
                         };
                         match super_obj.call_method1(reflected_name, (&lhs_obj,)) {
                             ::core::result::Result::Ok(result) => {
-                                return ::core::result::Result::Ok(result.into_ptr())
+                                if result.is_exact_instance_of::<$crate::types::PyNotImplemented>()
+                                {
+                                    return ::core::result::Result::Ok(
+                                        py.NotImplemented().into_ptr(),
+                                    );
+                                }
+                                return ::core::result::Result::Ok(result.into_ptr());
                             }
                             ::core::result::Result::Err(e) => {
                                 if e.is_instance_of::<$crate::exceptions::PyAttributeError>(py) {
@@ -679,7 +690,46 @@ macro_rules! define_pyclass_binary_operator_slot {
                         };
                         match super_obj.call_method1(forward_name, (&other_bound,)) {
                             ::core::result::Result::Ok(result) => {
-                                return ::core::result::Result::Ok(result.into_ptr())
+                                if result.is_exact_instance_of::<$crate::types::PyNotImplemented>()
+                                {
+                                    let rhs_obj = unsafe {
+                                        $crate::Bound::from_borrowed_ptr(py, _other)
+                                    };
+                                    if rhs_obj.is_instance_of::<$cls>() {
+                                        let rhs_py_type =
+                                            <$cls as $crate::PyTypeInfo>::type_object(py);
+                                        let reflected_name =
+                                            $crate::intern!(py, concat!(stringify!($rhs)));
+                                        let rhs_super =
+                                            match $crate::types::PySuper::new(
+                                                &rhs_py_type,
+                                                &rhs_obj,
+                                            ) {
+                                                ::core::result::Result::Ok(s) => s,
+                                                ::core::result::Result::Err(e) => {
+                                                    return ::core::result::Result::Err(e)
+                                                }
+                                            };
+                                        match rhs_super.call_method1(reflected_name, (&lhs_obj,))
+                                        {
+                                            ::core::result::Result::Ok(result) => {
+                                                return ::core::result::Result::Ok(
+                                                    result.into_ptr(),
+                                                )
+                                            }
+                                            ::core::result::Result::Err(e) => {
+                                                if !e.is_instance_of::<
+                                                    $crate::exceptions::PyAttributeError,
+                                                >(py)
+                                                {
+                                                    return ::core::result::Result::Err(e);
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    return ::core::result::Result::Ok(result.into_ptr());
+                                }
                             }
                             ::core::result::Result::Err(e) => {
                                 if !e.is_instance_of::<$crate::exceptions::PyAttributeError>(py) {
@@ -690,11 +740,10 @@ macro_rules! define_pyclass_binary_operator_slot {
                     }
 
                     let collector = PyClassImplCollector::<$cls>::new();
-                    let cls_type = <$cls as $crate::PyTypeInfo>::type_object_raw(py);
-                    if unsafe { (*_other).ob_type } == cls_type {
+                    let rhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _other) };
+                    if rhs_obj.is_exact_instance_of::<$cls>() {
                         return unsafe { collector.$rhs(py, _other, _slf) };
                     }
-                    let rhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _other) };
                     if rhs_obj.is_instance_of::<$cls>() {
                         return unsafe { collector.$rhs(py, _other, _slf) };
                     }
@@ -877,19 +926,23 @@ macro_rules! generate_pyclass_pow_slot {
             use $crate::types::PyAnyMethods;
             let collector = PyClassImplCollector::<$cls>::new();
 
-            let cls_type = <$cls as $crate::PyTypeInfo>::type_object_raw(py);
-            if unsafe { (*_slf).ob_type } == cls_type {
-                return unsafe { collector.__pow__(py, _slf, _other, _mod) };
-            }
             let lhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _slf) };
-            if lhs_obj.is_instance_of::<$cls>() {
-                return unsafe { collector.__pow__(py, _slf, _other, _mod) };
+            if lhs_obj.is_exact_instance_of::<$cls>() {
+                let result = unsafe { collector.__pow__(py, _slf, _other, _mod) }?;
+                if result != $crate::ffi::Py_NotImplemented() {
+                    return ::core::result::Result::Ok(result);
+                }
+            } else if lhs_obj.is_instance_of::<$cls>() {
+                let result = unsafe { collector.__pow__(py, _slf, _other, _mod) }?;
+                if result != $crate::ffi::Py_NotImplemented() {
+                    return ::core::result::Result::Ok(result);
+                }
             }
 
-            if unsafe { (*_other).ob_type } == cls_type {
+            let rhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _other) };
+            if rhs_obj.is_exact_instance_of::<$cls>() {
                 return unsafe { collector.__rpow__(py, _other, _slf, _mod) };
             }
-            let rhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _other) };
             if rhs_obj.is_instance_of::<$cls>() {
                 return unsafe { collector.__rpow__(py, _other, _slf, _mod) };
             }
@@ -914,12 +967,10 @@ macro_rules! generate_pyclass_pow_slot {
             use $crate::impl_::pyclass::*;
             use $crate::types::PyAnyMethods;
             let collector = PyClassImplCollector::<$cls>::new();
-            let cls_type = <$cls as $crate::PyTypeInfo>::type_object_raw(py);
-            if unsafe { (*_slf).ob_type } == cls_type {
+            let lhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _slf) };
+            if lhs_obj.is_exact_instance_of::<$cls>() {
                 return unsafe { collector.__pow__(py, _slf, _other, _mod) };
             }
-            let lhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _slf) };
-
             if lhs_obj.is_instance_of::<$cls>() {
                 return unsafe { collector.__pow__(py, _slf, _other, _mod) };
             }
@@ -938,7 +989,10 @@ macro_rules! generate_pyclass_pow_slot {
                 };
                 match super_obj.call_method1($crate::intern!(py, "__rpow__"), (&lhs_obj, mod_obj)) {
                     ::core::result::Result::Ok(result) => {
-                        return ::core::result::Result::Ok(result.into_ptr())
+                        if result.is_exact_instance_of::<$crate::types::PyNotImplemented>() {
+                            return ::core::result::Result::Ok(py.NotImplemented().into_ptr());
+                        }
+                        return ::core::result::Result::Ok(result.into_ptr());
                     }
                     ::core::result::Result::Err(e) => {
                         if e.is_instance_of::<$crate::exceptions::PyAttributeError>(py) {
@@ -984,7 +1038,43 @@ macro_rules! generate_pyclass_pow_slot {
                 };
                 match super_obj.call_method1($crate::intern!(py, "__pow__"), (&rhs_obj, mod_obj)) {
                     ::core::result::Result::Ok(result) => {
-                        return ::core::result::Result::Ok(result.into_ptr())
+                        if result.is_exact_instance_of::<$crate::types::PyNotImplemented>() {
+                            let rhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _other) };
+                            if rhs_obj.is_instance_of::<$cls>() {
+                                let rhs_py_type = <$cls as $crate::PyTypeInfo>::type_object(py);
+                                let mod_obj = if _mod.is_null() {
+                                    py.None().into_bound(py)
+                                } else {
+                                    unsafe { $crate::Bound::from_borrowed_ptr(py, _mod) }
+                                };
+                                let rhs_super =
+                                    match $crate::types::PySuper::new(&rhs_py_type, &rhs_obj) {
+                                        ::core::result::Result::Ok(s) => s,
+                                        ::core::result::Result::Err(e) => {
+                                            return ::core::result::Result::Err(e)
+                                        }
+                                    };
+                                match rhs_super.call_method1(
+                                    $crate::intern!(py, "__rpow__"),
+                                    (&lhs_obj, mod_obj),
+                                ) {
+                                    ::core::result::Result::Ok(result) => {
+                                        return ::core::result::Result::Ok(result.into_ptr())
+                                    }
+                                    ::core::result::Result::Err(e) => {
+                                        if !e
+                                            .is_instance_of::<$crate::exceptions::PyAttributeError>(
+                                                py,
+                                            )
+                                        {
+                                            return ::core::result::Result::Err(e);
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            return ::core::result::Result::Ok(result.into_ptr());
+                        }
                     }
                     ::core::result::Result::Err(e) => {
                         if !e.is_instance_of::<$crate::exceptions::PyAttributeError>(py) {
@@ -995,11 +1085,10 @@ macro_rules! generate_pyclass_pow_slot {
             }
 
             let collector = PyClassImplCollector::<$cls>::new();
-            let cls_type = <$cls as $crate::PyTypeInfo>::type_object_raw(py);
-            if unsafe { (*_other).ob_type } == cls_type {
+            let rhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _other) };
+            if rhs_obj.is_exact_instance_of::<$cls>() {
                 return unsafe { collector.__rpow__(py, _other, _slf, _mod) };
             }
-            let rhs_obj = unsafe { $crate::Bound::from_borrowed_ptr(py, _other) };
             if rhs_obj.is_instance_of::<$cls>() {
                 return unsafe { collector.__rpow__(py, _other, _slf, _mod) };
             }
