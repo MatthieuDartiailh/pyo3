@@ -577,7 +577,7 @@ impl LhsAndRhs {
 fn lhs_fellback_to_rhs() {
     Python::attach(|py| {
         let c = Py::new(py, LhsAndRhs {}).unwrap();
-        // If the left hand value is `LhsAndRhs`, LHS is used.
+        // If the light hand value is `LhsAndRhs`, LHS is used.
         py_run!(py, c, "assert c + 1 == 'LR + 1'");
         py_run!(py, c, "assert c - 1 == 'LR - 1'");
         py_run!(py, c, "assert c * 1 == 'LR * 1'");
@@ -641,6 +641,45 @@ fn binary_inheritance_forward_to_reflected() {
             r#"
 assert child + 5 == "AddBase.__add__(5)", f"Forward (child + 5): expected 'AddBase.__add__(5)', got {child + 5!r}"
 assert 5 + child == "AddChild.__radd__(5)", f"Reflected (5 + child): expected 'AddChild.__radd__(5)', got {5 + child!r}"
+        "#
+        );
+    });
+}
+
+#[pyclass(subclass)]
+struct NotImplementedAddBase;
+
+#[pymethods]
+impl NotImplementedAddBase {
+    fn __add__(&self, _other: &Bound<'_, PyAny>, py: Python<'_>) -> Py<PyAny> {
+        py.NotImplemented()
+    }
+}
+
+#[pyclass(extends=NotImplementedAddBase)]
+struct ReflectedAfterNotImplemented;
+
+#[pymethods]
+impl ReflectedAfterNotImplemented {
+    fn __repr__(&self) -> &'static str {
+        "ReflectedAfterNotImplemented"
+    }
+
+    fn __radd__(&self, other: &Bound<'_, PyAny>) -> String {
+        format!("reflected({other:?})")
+    }
+}
+
+#[test]
+fn binary_inheritance_forward_not_implemented_fallback() {
+    Python::attach(|py| {
+        let child = Py::new(py, (ReflectedAfterNotImplemented, NotImplementedAddBase)).unwrap();
+
+        py_run!(
+            py,
+            child,
+            r#"
+assert 5 + child == "reflected(5)"
         "#
         );
     });
